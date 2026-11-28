@@ -1,9 +1,8 @@
 import type { Metadata } from 'next';
-import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Nani!? Pocket',
-  description: 'AI Translation App',
+  title: 'Nani!? Clone - AI翻訳',
+  description: '文脈やニュアンスまでわかるAI翻訳',
 };
 
 export default function RootLayout({
@@ -13,7 +12,12 @@ export default function RootLayout({
 }) {
   return (
     <html lang="ja">
-      <body>{children}</body>
+      <head>
+        <script src="https://cdn.tailwindcss.com"></script>
+      </head>
+      <body className="bg-[#F8F9FA] text-slate-800 antialiased">
+        {children}
+      </body>
     </html>
   );
 }
