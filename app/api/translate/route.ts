@@ -1,61 +1,64 @@
-import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { NextResponse } from 'next/server';
-
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 
 export async function POST(req: Request) {
   try {
-    const { text, context } = await req.json();
-
-    if (!text) {
-      return NextResponse.json({ error: 'Text is required' }, { status: 400 });
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: 'Vercelの環境変数に GEMINI_API_KEY が設定されていません。' },
+        { status: 500 }
+      );
     }
 
+    const { text, context, targetLang = '英語', tone = '' } = await req.json();
+
+    if (!text) {
+      return NextResponse.json({ error: 'テキストが空です' }, { status: 400 });
+    }
+
+    const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({
-      model: 'gemini-1.5-flash',
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: SchemaType.OBJECT,
-          properties: {
-            detectedLanguage: { type: SchemaType.STRING },
-            mainTranslation: { type: SchemaType.STRING },
-            explanation: { type: SchemaType.STRING },
-            alternatives: {
-              type: SchemaType.ARRAY,
-              items: {
-                type: SchemaType.OBJECT,
-                properties: {
-                  label: { type: SchemaType.STRING },
-                  text: { type: SchemaType.STRING },
-                },
-                required: ['label', 'text'],
-              },
-            },
-            example: { type: SchemaType.STRING },
-          },
-          required: ['detectedLanguage', 'mainTranslation', 'explanation', 'alternatives', 'example'],
-        },
-      },
+      model: 'gemini-2.5-flash',
+      generationConfig: { responseMimeType: 'application/json' },
     });
 
-    const systemPrompt = `
-あなたは高性能AI翻訳エンジン「Nani!?」です。
-入力テキストを自動判定し、日本語なら英語へ、英語・その他なら自然な日本語へ翻訳してください。
+    const prompt = `
+あなたは優秀なバイリンガル翻訳AI「Nani」です。
+以下の入力テキストを分析し、指定された言語（デフォルトは英語、入力が英語の場合は日本語）へ自然に翻訳してください。
 
-要件:
-1. 追加コンテキスト（指示）がある場合はそれに最優先に従ってください（例: 「@カジュアルに」「@ビジネスメールで」など）。
-2. 指定されたJSON形式に従って結果を返してください。`;
+【入力テキスト】:
+${text}
 
-    const userPrompt = `【翻訳対象】:\n${text}\n\n【追加指示 (Context)】:\n${context || 'なし'}`;
+【指定ターゲット言語】: ${targetLang}
+【追加の文脈・訳し方指定】: ${context || 'なし'}
+【トーン調整】: ${tone || '標準（自然で適切）'}
 
-    const response = await model.generateContent(`${systemPrompt}\n\n${userPrompt}`);
-    const resultText = response.response.text();
-    const result = JSON.parse(resultText || '{}');
+必ず以下のJSONフォーマットのみで出力してください：
+{
+  "sourceLang": "入力された言語名（例: 日本語, 英語）",
+  "targetLang": "翻訳先の言語名（例: 英語, 日本語）",
+  "translation": "最も自然で適切な翻訳文",
+  "backTranslation": "翻訳文を元の言語に直訳・逆翻訳した確認用の文章（「意味」欄に表示されます）",
+  "naturalnessTitle": "自然な表現（または調整済みの表現）",
+  "critiques": [
+    "全体的なトーンやビジネス・日常での適切さについてのコメント",
+    "翻訳文中の重要なフレーズを引用（\"...\"）し、そのニュアンスや別表現の提案をする解説1",
+    "翻訳文中の別のフレーズを引用（\"...\"）し、丁寧さや自然さについて解説するコメント2"
+  ]
+}
+`;
 
-    return NextResponse.json(result);
-  } catch (error) {
-    console.error('Translate API Error:', error);
-    return NextResponse.json({ error: 'Translation failed' }, { status: 500 });
+    const result = await model.generateContent(prompt);
+    const responseText = result.response.text();
+    const parsedData = JSON.parse(responseText);
+
+    return NextResponse.json(parsedData);
+  } catch (error: any) {
+    console.error('Translation API Error:', error);
+    return NextResponse.json(
+      { error: error?.message || 'AI翻訳処理中にエラーが発生しました' },
+      { status: 500 }
+    );
   }
 }
