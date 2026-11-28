@@ -1,224 +1,462 @@
 'use client';
 
-import './globals.css';
-import { useState } from 'react';
-import { Sparkles, Copy, ArrowRightLeft, Check, SlidersHorizontal, Languages, Zap, RefreshCw } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import {
+  Copy,
+  Check,
+  Volume2,
+  PlusSquare,
+  SlidersHorizontal,
+  Sparkles,
+  ArrowRight,
+  ArrowLeftRight,
+  Send,
+  Trash2,
+  CheckCircle2,
+  ChevronDown,
+  RotateCcw,
+} from 'lucide-react';
 
-interface TranslationResult {
-  detectedLanguage: string;
-  mainTranslation: string;
-  explanation: string;
-  alternatives: { label: string; text: string }[];
-  example: string;
+interface TranslationItem {
+  id: string;
+  sourceText: string;
+  context: string;
+  sourceLang: string;
+  targetLang: string;
+  translation: string;
+  backTranslation: string;
+  naturalnessTitle: string;
+  critiques: string[];
+  createdAt: number;
 }
 
-const PRESET_CONTEXTS = [
-  'ビジネスメール風',
-  'フランクな日常会話',
-  'ネイティブっぽいスラング',
-  '丁寧な接客言葉',
-];
-
-export default function NaniMobilePage() {
+export default function NaniClonePage() {
   const [inputText, setInputText] = useState('');
-  const [contextPrompt, setContextPrompt] = useState('');
+  const [contextText, setContextText] = useState('');
+  const [targetLang, setTargetLang] = useState<'英語' | '日本語'>('英語');
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<TranslationResult | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [showContextInput, setShowContextInput] = useState(false);
+  const [history, setHistory] = useState<TranslationItem[]>([]);
+  const [currentItem, setCurrentItem] = useState<TranslationItem | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showToneMenu, setShowToneMenu] = useState(false);
 
-  const handleTranslate = async () => {
-    if (!inputText.trim()) return;
+  // ローカルストレージから履歴を読み込み
+  useEffect(() => {
+    const saved = localStorage.getItem('nani_clone_history');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        setHistory(parsed);
+        if (parsed.length > 0) setCurrentItem(parsed[0]);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  }, []);
+
+  const saveHistory = (newHistory: TranslationItem[]) => {
+    setHistory(newHistory);
+    localStorage.setItem('nani_clone_history', JSON.stringify(newHistory));
+  };
+
+  const handleTranslate = async (overrideTone = '', overrideText?: string) => {
+    const textToTranslate = overrideText ?? inputText;
+    if (!textToTranslate.trim()) return;
+
     setLoading(true);
-    setResult(null);
+    setShowToneMenu(false);
 
     try {
       const res = await fetch('/api/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: inputText, context: contextPrompt }),
+        body: JSON.stringify({
+          text: textToTranslate,
+          context: contextText,
+          targetLang,
+          tone: overrideTone,
+        }),
       });
+
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Translation failed');
-      setResult(data);
-    } catch (e) {
-      alert('翻訳に失敗しました。Vercelの環境変数 GEMINI_API_KEY が正しく設定されているか確認してください。');
+
+      if (!res.ok) {
+        alert(`エラー: ${data.error || '翻訳に失敗しました'}`);
+        return;
+      }
+
+      const newItem: TranslationItem = {
+        id: Date.now().toString(),
+        sourceText: textToTranslate,
+        context: contextText,
+        sourceLang: data.sourceLang || '日本語',
+        targetLang: data.targetLang || targetLang,
+        translation: data.translation,
+        backTranslation: data.backTranslation,
+        naturalnessTitle: data.naturalnessTitle || '自然な表現',
+        critiques: data.critiques || [],
+        createdAt: Date.now(),
+      };
+
+      setCurrentItem(newItem);
+      saveHistory([newItem, ...history]);
+      if (!overrideText) {
+        setInputText('');
+      }
+    } catch (err) {
+      alert('通信エラーが発生しました。インターネット接続またはVercelの設定を確認してください。');
     } finally {
       setLoading(false);
     }
   };
 
+  const handleCopy = (text: string, id: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  const handleSpeak = (text: string, lang: string) => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang.includes('英') ? 'en-US' : 'ja-JP';
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const startNew = () => {
+    setInputText('');
+    setContextText('');
+  };
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pb-24 antialiased selection:bg-indigo-500 selection:text-white relative overflow-x-hidden">
-      {/* 背景のグラデーションオーラ */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-lg h-96 bg-gradient-to-b from-indigo-600/20 via-purple-600/10 to-transparent blur-3xl pointer-events-none -z-10" />
-
-      {/* ヘッダー */}
-      <header className="sticky top-0 z-30 bg-slate-950/80 backdrop-blur-xl border-b border-slate-800/80 px-5 py-4 flex items-center justify-between shadow-2xl">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 p-[2px] shadow-lg shadow-indigo-500/20">
-            <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center font-black text-lg">
-              ✨
+    <div className="flex h-screen w-full bg-[#F7F8FA] text-slate-800 overflow-hidden font-sans">
+      {/* 左サイドバー：履歴一覧 */}
+      <aside className="hidden md:flex w-64 flex-col border-r border-slate-200/80 bg-[#F7F8FA] p-3 shrink-0">
+        {/* ロゴ＆言語切替 */}
+        <div className="flex items-center justify-between px-1 mb-3">
+          <div className="w-8 h-8 rounded-full bg-[#2B7FFF] flex items-center justify-center shadow-sm">
+            <div className="flex gap-1">
+              <span className="w-2 h-2.5 bg-white rounded-full flex items-center justify-center">
+                <span className="w-1 h-1 bg-slate-900 rounded-full" />
+              </span>
+              <span className="w-2 h-2.5 bg-white rounded-full flex items-center justify-center">
+                <span className="w-1 h-1 bg-slate-900 rounded-full" />
+              </span>
             </div>
           </div>
-          <div>
-            <h1 className="font-extrabold text-slate-100 text-lg leading-tight tracking-tight flex items-center gap-2">
-              Nani!? Pocket
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">PRO</span>
-            </h1>
-            <p className="text-[11px] text-slate-400 font-medium">AI Nuance Translator</p>
-          </div>
+
+          <button
+            onClick={() => setTargetLang(targetLang === '英語' ? '日本語' : '英語')}
+            className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 px-2.5 py-1.5 rounded-lg shadow-2xs transition"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5 text-slate-400" />
+            <span>{targetLang === '英語' ? '英語 🇺🇸' : '日本語 🇯🇵'}</span>
+          </button>
         </div>
+
+        {/* あたらしく翻訳ボタン */}
         <button
-          onClick={() => setShowContextInput(!showContextInput)}
-          className={`p-2.5 rounded-xl border transition-all duration-200 flex items-center gap-1.5 text-xs font-semibold ${
-            showContextInput || contextPrompt
-              ? 'bg-indigo-600 border-indigo-500 text-white shadow-lg shadow-indigo-500/30'
-              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-          }`}
+          onClick={startNew}
+          className="w-full flex items-center justify-center gap-2 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs py-2.5 px-3 rounded-xl border border-slate-200/90 shadow-2xs mb-4 transition"
         >
-          <SlidersHorizontal className="w-4 h-4" />
-          <span className="hidden sm:inline">ニュアンス指定</span>
+          <PlusSquare className="w-4 h-4 text-slate-500" />
+          <span>あたらしく翻訳</span>
         </button>
-      </header>
 
-      {/* メインコンテンツ */}
-      <main className="p-4 max-w-lg mx-auto space-y-5">
-        {/* Context Option Block */}
-        {showContextInput && (
-          <div className="bg-slate-900/90 border border-indigo-500/40 rounded-3xl p-4 shadow-xl backdrop-blur-md space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
-            <div className="flex items-center justify-between">
-              <label className="text-xs text-indigo-300 font-bold flex items-center gap-1.5">
-                <Zap className="w-3.5 h-3.5 text-amber-400" />
-                スタイル・コンテキスト指示
-              </label>
-              {contextPrompt && (
+        {/* 履歴リスト */}
+        <div className="flex-1 overflow-y-auto space-y-1 pr-1">
+          {history.length === 0 ? (
+            <p className="text-xs text-slate-400 text-center py-8">翻訳履歴がここに表示されます</p>
+          ) : (
+            history.map((item) => (
+              <div
+                key={item.id}
+                onClick={() => setCurrentItem(item)}
+                className={`group flex items-center justify-between px-3 py-2 rounded-lg text-xs cursor-pointer transition ${
+                  currentItem?.id === item.id
+                    ? 'bg-slate-200/80 font-semibold text-slate-900'
+                    : 'text-slate-600 hover:bg-slate-200/40'
+                }`}
+              >
+                <span className="truncate pr-2">{item.sourceText}</span>
                 <button
-                  onClick={() => setContextPrompt('')}
-                  className="text-[11px] text-slate-400 hover:text-slate-200 underline"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const filtered = history.filter((h) => h.id !== item.id);
+                    saveHistory(filtered);
+                    if (currentItem?.id === item.id) {
+                      setCurrentItem(filtered[0] || null);
+                    }
+                  }}
+                  className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 transition"
                 >
-                  リセット
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
-              )}
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="pt-2 border-t border-slate-200/70 text-[11px] text-slate-400 flex items-center justify-between px-1">
+          <span>🔒 端末に保存済み</span>
+        </div>
+      </aside>
+
+      {/* 中央カラム：入力エリア */}
+      <section className="w-full md:w-[340px] lg:w-[380px] p-3 md:py-4 md:pl-3 md:pr-2 flex flex-col shrink-0">
+        <div className="flex-1 bg-white rounded-2xl border border-slate-200/90 shadow-xs flex flex-col p-4">
+          {/* モバイル用ヘッダー */}
+          <div className="flex md:hidden items-center justify-between pb-3 mb-2 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-full bg-[#2B7FFF] flex items-center justify-center text-white text-xs font-bold">
+                👀
+              </div>
+              <span className="font-bold text-sm text-slate-800">Nani!?</span>
             </div>
-            <input
-              type="text"
-              placeholder="例: ビジネスメール風に、フランクな大阪弁で..."
-              className="w-full bg-slate-950/80 border border-slate-800 rounded-2xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-all shadow-inner"
-              value={contextPrompt}
-              onChange={(e) => setContextPrompt(e.target.value)}
-            />
-            {/* プリセットタグ */}
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {PRESET_CONTEXTS.map((preset) => (
-                <button
-                  key={preset}
-                  onClick={() => setContextPrompt(preset)}
-                  className={`text-[11px] font-medium px-3 py-1 rounded-full border transition-all ${
-                    contextPrompt === preset
-                      ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/50'
-                      : 'bg-slate-950/50 text-slate-400 border-slate-800 hover:border-slate-700'
-                  }`}
-                >
-                  + {preset}
-                </button>
-              ))}
-            </div>
+            <button
+              onClick={() => setTargetLang(targetLang === '英語' ? '日本語' : '英語')}
+              className="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg"
+            >
+              ⇄ {targetLang}
+            </button>
           </div>
-        )}
 
-        {/* 入力エリア */}
-        <div className="bg-slate-900/60 border border-slate-800/80 rounded-3xl p-4 shadow-2xl backdrop-blur-md space-y-3 focus-within:border-indigo-500/50 transition-all duration-300 group">
+          {/* テキスト入力 */}
           <textarea
-            className="w-full h-36 bg-transparent text-base text-slate-100 placeholder-slate-500 focus:outline-none resize-none leading-relaxed"
-            placeholder="原文を入力してください（日本語・英語・その他言語に対応）..."
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                handleTranslate();
+              }
+            }}
+            placeholder="別のテキストを翻訳"
+            className="w-full flex-1 resize-none text-sm text-slate-800 placeholder-slate-400 focus:outline-none leading-relaxed"
           />
-          <div className="flex justify-between items-center pt-3 border-t border-slate-800/80">
-            <span className="text-[11px] text-slate-500 font-medium">
-              {inputText.length} 文字
-            </span>
+
+          {/* @ 文脈や訳し方を追加 */}
+          <div className="my-2">
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5 focus-within:border-blue-400 focus-within:bg-white transition">
+              <span className="text-xs font-bold text-slate-400">@</span>
+              <input
+                type="text"
+                value={contextText}
+                onChange={(e) => setContextText(e.target.value)}
+                placeholder="文脈や訳し方を追加（例: ビジネスメールで丁寧に）"
+                className="w-full bg-transparent text-xs text-slate-700 placeholder-slate-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* 下部ツールバー */}
+          <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+            <div className="flex items-center gap-2 text-slate-400">
+              <button
+                onClick={() => setContextText('ビジネスメールとして丁寧で自然な表現にしてください')}
+                title="ビジネス風に設定"
+                className="p-1.5 hover:bg-slate-100 rounded-lg transition text-xs flex items-center gap-1"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setContextText('ネイティブが日常会話で使うカジュアルな表現にしてください')}
+                title="カジュアル風に設定"
+                className="p-1.5 hover:bg-slate-100 rounded-lg transition text-xs flex items-center gap-1"
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
+            </div>
+
             <button
-              onClick={handleTranslate}
+              onClick={() => handleTranslate()}
               disabled={loading || !inputText.trim()}
-              className="bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 active:scale-95 disabled:opacity-40 text-white font-bold px-6 py-3 rounded-2xl flex items-center gap-2 shadow-xl shadow-indigo-600/25 transition-all duration-200"
+              className="bg-[#2B7FFF] hover:bg-blue-600 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-xs transition cursor-pointer"
             >
               {loading ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin text-indigo-200" />
-                  <span className="text-sm font-semibold">ニュアンス解析中...</span>
-                </>
+                <span>翻訳中...</span>
               ) : (
                 <>
-                  <Sparkles className="w-4 h-4 text-amber-300" />
-                  <span className="text-sm font-bold">AI 翻訳</span>
+                  <span>翻訳する</span>
+                  <Send className="w-3.5 h-3.5" />
                 </>
               )}
             </button>
           </div>
         </div>
+      </section>
 
-        {/* 翻訳結果表示カード */}
-        {result && (
-          <div className="bg-slate-900/90 border border-indigo-500/30 rounded-3xl p-6 space-y-5 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-300">
-            {/* カードヘッダー */}
-            <div className="flex justify-between items-center border-b border-slate-800/80 pb-3">
-              <div className="flex items-center gap-2">
-                <Languages className="w-4 h-4 text-indigo-400" />
-                <span className="text-xs font-bold text-indigo-300 bg-indigo-950/80 border border-indigo-800/50 px-3 py-1 rounded-full shadow-sm">
-                  {result.detectedLanguage || '検出言語'}
-                </span>
+      {/* 右カラム：翻訳結果＆詳細解説 */}
+      <main className="flex-1 p-3 md:py-4 md:pr-4 md:pl-2 overflow-y-auto">
+        <div className="min-h-full bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 md:p-8">
+          {!currentItem && !loading ? (
+            <div className="h-full flex flex-col items-center justify-center text-center py-20 text-slate-400 space-y-3">
+              <div className="w-12 h-12 rounded-full bg-blue-50 text-[#2B7FFF] flex items-center justify-center text-xl">
+                👀
               </div>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(result.mainTranslation);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                }}
-                className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 bg-slate-800/80 hover:bg-slate-700 px-3.5 py-1.5 rounded-xl border border-slate-700 transition"
-              >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
-                <span>{copied ? 'コピー完了' : 'コピー'}</span>
-              </button>
-            </div>
-
-            {/* 翻訳メイン結果 */}
-            <div className="space-y-1">
-              <p className="text-2xl font-black text-slate-100 leading-snug tracking-tight">
-                {result.mainTranslation}
+              <p className="text-sm font-medium text-slate-500">
+                左の枠に文章を入力して翻訳すると、ここに詳しい解説が表示されます
               </p>
             </div>
-
-            {/* ニュアンス解説 */}
-            {result.explanation && (
-              <div className="bg-indigo-950/40 border border-indigo-900/60 rounded-2xl p-4 text-xs text-indigo-200/90 leading-relaxed shadow-inner space-y-1">
-                <div className="flex items-center gap-1.5 font-bold text-indigo-300 text-xs">
-                  <span>💡</span>
-                  <span>ニュアンス・背景解説</span>
-                </div>
-                <p className="pl-5 text-slate-300">{result.explanation}</p>
+          ) : loading ? (
+            <div className="max-w-2xl mx-auto py-12 space-y-4 animate-pulse">
+              <div className="h-24 bg-slate-100 rounded-2xl" />
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-full bg-blue-200" />
+                <div className="h-4 w-32 bg-slate-100 rounded" />
               </div>
-            )}
+              <div className="h-32 bg-slate-100 rounded-2xl" />
+              <div className="h-40 bg-slate-100 rounded-2xl" />
+            </div>
+          ) : (
+            currentItem && (
+              <div className="max-w-2xl mx-auto space-y-6">
+                {/* 1. 原文カード */}
+                <div className="bg-[#F8F9FA] rounded-2xl p-4 border border-slate-200/60 space-y-2.5">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+                    <span className="bg-white px-2 py-0.5 rounded border border-slate-200/80">
+                      {currentItem.sourceLang}
+                    </span>
+                    <ArrowRight className="w-3 h-3 text-slate-400" />
+                    <span className="bg-white px-2 py-0.5 rounded border border-slate-200/80">
+                      {currentItem.targetLang}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+                    {currentItem.sourceText}
+                  </p>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      onClick={() => handleCopy(currentItem.sourceText, 'src')}
+                      className="text-slate-400 hover:text-slate-600 p-1 rounded transition"
+                      title="原文をコピー"
+                    >
+                      {copiedId === 'src' ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
 
-            {/* 言い換えバリエーション */}
-            {result.alternatives?.length > 0 && (
-              <div className="space-y-2.5 pt-2">
-                <span className="text-[11px] font-extrabold text-slate-400 tracking-wider uppercase">他の言い換え表現</span>
-                <div className="grid gap-2">
-                  {result.alternatives.map((alt, i) => (
-                    <div key={i} className="bg-slate-950/70 border border-slate-800/80 rounded-2xl p-3.5 flex items-start gap-3 hover:border-slate-700 transition">
-                      <span className="text-[10px] font-bold text-indigo-300 bg-indigo-950 border border-indigo-800/60 px-2 py-0.5 rounded-md shrink-0 mt-0.5">
-                        {alt.label}
+                {/* 2. AIステータスヘッダー */}
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-full bg-[#2B7FFF] flex items-center justify-center shadow-2xs">
+                    <div className="flex gap-0.5">
+                      <span className="w-1.5 h-2 bg-white rounded-full flex items-center justify-center">
+                        <span className="w-0.5 h-0.5 bg-slate-900 rounded-full" />
                       </span>
-                      <span className="text-xs text-slate-200 font-medium leading-relaxed">{alt.text}</span>
+                      <span className="w-1.5 h-2 bg-white rounded-full flex items-center justify-center">
+                        <span className="w-0.5 h-0.5 bg-slate-900 rounded-full" />
+                      </span>
                     </div>
-                  ))}
+                  </div>
+                  <span className="text-xs font-bold text-slate-500 flex items-center gap-1">
+                    翻訳しました <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                  </span>
                 </div>
+
+                {/* 3. メイン翻訳結果 */}
+                <div className="space-y-4">
+                  <p className="text-base md:text-[17px] text-slate-900 font-medium leading-relaxed whitespace-pre-wrap">
+                    {currentItem.translation}
+                  </p>
+
+                  {/* アクションバー（コピー・音声・調整） */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleCopy(currentItem.translation, 'main')}
+                        className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg transition"
+                      >
+                        {copiedId === 'main' ? (
+                          <Check className="w-4 h-4 text-emerald-500" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        onClick={() => handleSpeak(currentItem.translation, currentItem.targetLang)}
+                        className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg transition"
+                        title="音声を聞く"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* トーン調整ドロップダウン */}
+                    <div className="relative flex items-center gap-2">
+                      <button
+                        onClick={() => setShowToneMenu(!showToneMenu)}
+                        className="flex items-center gap-1 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg shadow-2xs transition"
+                      >
+                        <span>調整</span>
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                      </button>
+
+                      <button
+                        onClick={() => handleTranslate('', currentItem.sourceText)}
+                        className="flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700 bg-slate-100/80 px-3 py-1.5 rounded-lg transition"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>再翻訳</span>
+                      </button>
+
+                      {showToneMenu && (
+                        <div className="absolute right-0 top-9 w-44 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-20 text-xs">
+                          {[
+                            { label: 'より丁寧に・ビジネス風', tone: 'より丁寧でフォーマルなビジネス表現にしてください' },
+                            { label: 'カジュアル・親しみやすく', tone: '友達や同僚に話すような自然なカジュアル表現にしてください' },
+                            { label: '短くシンプルに', tone: '無駄を省いて簡潔で分かりやすい表現にしてください' },
+                            { label: '柔らかく角が立たないように', tone: '相手を気遣うクッション言葉を入れた柔らかい表現にしてください' },
+                          ].map((option) => (
+                            <button
+                              key={option.label}
+                              onClick={() => handleTranslate(option.tone, currentItem.sourceText)}
+                              className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-blue-600 text-slate-700 transition"
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. 「意味（逆翻訳）」ボックス */}
+                {currentItem.backTranslation && (
+                  <div className="bg-[#F8F9FA] rounded-2xl p-4 border border-slate-200/60 space-y-1.5">
+                    <span className="inline-block text-[10px] font-bold text-slate-500 bg-slate-200/70 px-2 py-0.5 rounded">
+                      意味
+                    </span>
+                    <p className="text-xs md:text-[13px] text-slate-700 leading-relaxed">
+                      {currentItem.backTranslation}
+                    </p>
+                  </div>
+                )}
+
+                {/* 5. 「自然な表現」フレーズ別解説 */}
+                {currentItem.critiques && currentItem.critiques.length > 0 && (
+                  <div className="pt-2 space-y-3">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                      <CheckCircle2 className="w-4 h-4 text-[#2B7FFF]" />
+                      <span>{currentItem.naturalnessTitle}</span>
+                    </div>
+                    <ul className="space-y-2.5 pl-1">
+                      {currentItem.critiques.map((point, idx) => (
+                        <li
+                          key={idx}
+                          className="text-xs md:text-[13px] text-slate-600 leading-relaxed flex items-start gap-2.5"
+                        >
+                          <span className="text-slate-400 mt-1">•</span>
+                          <span>{point}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </main>
     </div>
   );
