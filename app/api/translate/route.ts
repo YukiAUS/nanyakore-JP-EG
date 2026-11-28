@@ -1,73 +1,119 @@
-import { NextResponse } from 'next/server';
+export const runtime = 'edge';
+
+const MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash'];
 
 export async function POST(req: Request) {
   try {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
-      return NextResponse.json(
-        { error: 'Vercelの環境変数に GEMINI_API_KEY が設定されていません。' },
-        { status: 500 }
-      );
+      return new Response('エラー: Vercelの環境変数に GEMINI_API_KEY が設定されていません。', {
+        status: 500,
+      });
     }
 
     const { text, context, targetLang = '英語', tone = '' } = await req.json();
-
     if (!text || !text.trim()) {
-      return NextResponse.json({ error: 'テキストが空です' }, { status: 400 });
+      return new Response('エラー: テキストを入力してください。', { status: 400 });
     }
 
-    const prompt = `あなたは優秀なバイリンガル翻訳AI「Nani」です。
-以下の入力テキストを分析し、指定された言語（デフォルトは英語、入力が英語の場合は日本語）へ自然に翻訳してください。
+    const prompt = `あなたは高速・高精度なバイリンガル翻訳AI「Nani」です。
+入力文を分析し、ターゲット言語へ自然に翻訳してください（入力がすでにターゲット言語の場合は日本語へ翻訳）。
 
-【入力テキスト】:
+【入力文】:
 ${text}
 
-【指定ターゲット言語】: ${targetLang}
-【追加の文脈・訳し方指定】: ${context || 'なし'}
-【トーン調整】: ${tone || '標準（自然で適切）'}
+【ターゲット言語】: ${targetLang}
+【文脈・指示】: ${context || 'なし'}
+【トーン】: ${tone || '自然で適切'}
 
-必ず以下のJSONフォーマットのみで出力してください（マークダウン記号は不要）：
-{
-  "sourceLang": "入力された言語名（例: 日本語, 英語）",
-  "targetLang": "翻訳先の言語名（例: 英語, 日本語）",
-  "translation": "最も自然で適切な翻訳文",
-  "backTranslation": "翻訳文を元の言語に直訳・逆翻訳した確認用の文章（「意味」欄に表示されます）",
-  "naturalnessTitle": "自然な表現（または調整済みの表現）",
-  "critiques": [
-    "全体的なトーンやビジネス・日常での適切さについてのコメント",
-    "翻訳文中の重要なフレーズを引用（\"...\"）し、そのニュアンスや別表現の提案をする解説1",
-    "翻訳文中の別のフレーズを引用（\"...\"）し、丁寧さや自然さについて解説するコメント2"
-  ]
-}`;
+必ず以下の区切りタグをそのまま使って、余計な前置きなしで即座に出力してください：
 
-    const apiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-          },
-        }),
+[TRANSLATION]
+最も自然で適切な翻訳文のみをここに書く
+
+[MEANING]
+翻訳文を元の言語に直訳・逆翻訳した確認用の意味を1〜2文で書く
+
+[NOTES]
+• 全体的なトーンや場面（ビジネス・日常など）についての短いコメント
+• 重要なフレーズを「"..."」で引用し、ニュアンスや別の言い換え案を解説
+• もう1つの注目表現についての短いアドバイス`;
+
+    let upstreamRes: Response | null = null;
+    let lastError = '';
+
+    for (const model of MODELS) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+          }),
+        }
+      );
+
+      if (res.ok && res.body) {
+        upstreamRes = res;
+        break;
+      } else {
+        const errText = await res.text();
+        lastError = `${model}: ${errText}`;
       }
-    );
-
-    const apiData = await apiRes.json();
-
-    if (!apiRes.ok) {
-      const msg = apiData?.error?.message || `API Error (${apiRes.status})`;
-      return NextResponse.json({ error: msg }, { status: apiRes.status });
     }
 
-    const rawText = apiData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-    const parsedData = JSON.parse(cleanedJson);
+    if (!upstreamRes || !upstreamRes.body) {
+      return new Response(`AI接続エラー: ${lastError}`, { status: 502 });
+    }
 
-    return NextResponse.json(parsedData);
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'AI翻訳処理中にエラーが発生しました';
-    return NextResponse.json({ error: message }, { status: 500 });
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+
+    const stream = new ReadableStream({
+      async start(controller) {
+        const reader = upstreamRes!.body!.getReader();
+        let buffer = '';
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+              if (!line.startsWith('data: ')) continue;
+              const jsonStr = line.slice(6).trim();
+              if (!jsonStr || jsonStr === '[DONE]') continue;
+
+              try {
+                const parsed = JSON.parse(jsonStr);
+                const chunkText = parsed?.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (chunkText) {
+                  controller.enqueue(encoder.encode(chunkText));
+                }
+              } catch {
+                // 不完全なチャンクはスキップ
+              }
+            }
+          }
+        } finally {
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      },
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '不明なエラー';
+    return new Response(`サーバーエラー: ${msg}`, { status: 500 });
   }
 }
